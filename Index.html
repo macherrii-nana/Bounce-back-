@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dino Forest Escape</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    body {
+      background-color: #111a14;
+      color: #f0f4f1;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    #game-wrapper {
+      position: relative;
+      width: 900px;
+      max-width: 96vw;
+      border: 4px solid #2d4736;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.7);
+      background: #1b2e22;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    #hud {
+      position: absolute;
+      top: 14px;
+      left: 18px;
+      right: 18px;
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+      font-size: 16px;
+      text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+      pointer-events: none;
+    }
+    .badge {
+      background: rgba(15, 25, 18, 0.75);
+      padding: 6px 14px;
+      border-radius: 20px;
+      border: 1px solid #3f664c;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(10, 18, 12, 0.82);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      transition: opacity 0.2s;
+    }
+    #overlay.hidden {
+      display: none;
+    }
+    h1 {
+      font-size: 2.6rem;
+      color: #6ee798;
+      margin-bottom: 10px;
+      text-shadow: 0 4px 12px rgba(0, 0, 0, 0.8);
+    }
+    p {
+      max-width: 500px;
+      line-height: 1.5;
+      margin-bottom: 22px;
+      color: #d1e0d6;
+    }
+    button {
+      background: #38a169;
+      color: white;
+      border: none;
+      padding: 12px 30px;
+      font-size: 1.1rem;
+      font-weight: bold;
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(56, 161, 105, 0.4);
+      transition: transform 0.1s, background 0.2s;
+    }
+    button:hover {
+      background: #48bb78;
+      transform: translateY(-2px);
+    }
+    button:active {
+      transform: translateY(0);
+    }
+    #banner {
+      position: absolute;
+      top: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(236, 201, 75, 0.92);
+      color: #1a202c;
+      font-weight: 800;
+      padding: 6px 18px;
+      border-radius: 20px;
+      font-size: 14px;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="game-wrapper">
+    <canvas id="gameCanvas" width="900" height="420"></canvas>
+
+    <div id="hud">
+      <div class="badge">Distance: <span id="distDisplay">0</span>m</div>
+      <div class="badge">Checkpoint: <span id="cpDisplay">Start (0m)</span></div>
+    </div>
+
+    <div id="banner">CHECKPOINT REACHED!</div>
+
+    <div id="overlay">
+      <h1 id="overlayTitle">DINO FOREST ESCAPE</h1>
+      <p id="overlayDesc">
+        Outrun the monster dinosaur! Press <strong>SPACE</strong>, <strong>UP ARROW</strong>, or <strong>CLICK / TAP</strong> to jump over fallen trees and deep ravines. Pass glowing totems to save your checkpoint!
+      </p>
+      <button id="actionBtn">Start Running</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const distDisplay = document.getElementById('distDisplay');
+    const cpDisplay = document.getElementById('cpDisplay');
+    const overlay = document.getElementById('overlay');
+    const overlayTitle = document.getElementById('overlayTitle');
+    const overlayDesc = document.getElementById('overlayDesc');
+    const actionBtn = document.getElementById('actionBtn');
+    const banner = document.getElementById('banner');
+
+    // Game Constants
+    const GROUND_Y = 330;
+    const GRAVITY = 0.68;
+    const JUMP_FORCE = -13.2;
+    const BASE_SPEED = 6.2;
+
+    // Game State
+    let gameState = 'START'; // START, PLAYING, DEAD
+    let worldX = 0;
+    let speed = BASE_SPEED;
+    let screenShake = 0;
+    let bannerTimer = 0;
+
+    // Player Object
+    const player = {
+      screenX: 230,
+      y: GROUND_Y - 48,
+      width: 30,
+      height: 48,
+      vy: 0,
+      grounded: true,
+      runCycle: 0
+    };
+
+    // Chasing Monster Dinosaur
+    const dino = {
+      x: 55,
+      y: GROUND_Y - 125,
+      stepCycle: 0
+    };
+
+    // World Objects
+    let trees = [];
+    let ditches = [];
+    let checkpoints = [];
+    let bgTrees = [];
+    let nextSpawnX = 650;
+    let nextCheckpointX = 1800;
+
+    // Saved Checkpoint Data
+    let savedCheckpoint = {
+      worldX: 0,
+      label: 'Start (0m)'
+    };
+
+    // Initialize parallax background trees
+    for (let i = 0; i < 16; i++) {
+      bgTrees.push({
+        x: i * 130,
+        height: 140 + Math.random() * 110,
+        width: 24 + Math.random() * 16,
+        layer: i % 2 === 0 ? 0.25 : 0.5
+      });
+    }
+
+    function showBanner(text) {
+      banner.textContent = text;
+      banner.style.opacity = '1';
+      bannerTimer = 110;
+    }
+
+    function generateObstacles(upToX) {
+      while (nextSpawnX < upToX) {
+        // Place Checkpoint if due
+        if (nextSpawnX >= nextCheckpointX) {
+          checkpoints.push({
+            x: nextSpawnX,
+            activated: false,
+            id: Math.floor(nextCheckpointX / 1800)
+          });
+          nextCheckpointX += 1800;
+          nextSpawnX += 320; // Safe buffer after checkpoint
+          continue;
+        }
+
+        const isDitch = Math.random() < 0.45;
+        if (isDitch) {
+          const width = 95 + Math.random() * 55;
+          ditches.push({ x: nextSpawnX, width: width });
+          nextSpawnX += width + 270 + Math.random() * 160;
+        } else {
+          const height = 42 + Math.random() * 24;
+          const width = 28 + Math.random() * 12;
+          trees.push({ x: nextSpawnX, width: width, height: height });
+          nextSpawnX += width + 260 + Math.random() * 160;
+        }
+      }
+    }
+
+    function resetFromCheckpoint() {
+      worldX = savedCheckpoint.worldX;
+      speed = BASE_SPEED + Math.min(3.5, worldX / 3000);
+      player.y = GROUND_Y - player.height;
+      player.vy = 0;
+      player.grounded = true;
+
+      // Clear obstacles too close to respawn point so player isn't trapped
+      trees = [];
+      ditches = [];
+      checkpoints = checkpoints.filter(cp => cp.x <= worldX + 100);
+
+      nextSpawnX = worldX + 550;
+      nextCheckpointX = (Math.floor(worldX / 1800) + 1) * 1800;
+      generateObstacles(worldX + 2000);
+
+      gameState = 'PLAYING';
+      overlay.classList.add('hidden');
+    }
+
+    function triggerGameOver(reason) {
+      gameState = 'DEAD';
+      screenShake = 14;
+      overlayTitle.textContent = 'CAUGHT BY THE BEAST!';
+      overlayDesc.innerHTML = `${reason}<br><br>Respawn at <strong>${savedCheckpoint.label}</strong>?`;
+      actionBtn.textContent = 'Respawn at Checkpoint';
+      overlay.classList.remove('hidden');
+    }
+
+    function jump() {
+      if (gameState === 'PLAYING' && player.grounded) {
+        player.vy = JUMP_FORCE;
+        player.grounded = false;
+      }
+    }
+
+    // Controls
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+        e.preventDefault();
+        if (gameState === 'PLAYING') {
+          jump();
+        } else {
+          resetFromCheckpoint();
+        }
+      }
+    });
+
+    canvas.addEventListener('mousedown', () => {
+      if (gameState === 'PLAYING') jump();
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (gameState === 'PLAYING') jump();
+    }, { passive: false });
+
+    actionBtn.addEventListener('click', () => {
+      resetFromCheckpoint();
+    });
+
+    function update() {
+      if (bannerTimer > 0) {
+        bannerTimer--;
+        if (bannerTimer === 0) banner.style.opacity = '0';
+      }
+
+      if (screenShake > 0) screenShake *= 0.85;
+
+      if (gameState !== 'PLAYING') return;
+
+      // Advance world & gradually increase speed
+      worldX += speed;
+      speed = Math.min(10.5, speed + 0.0006);
+      player.runCycle += 0.22;
+      dino.stepCycle += 0.25;
+
+      // Generate ahead
+      generateObstacles(worldX + 1500);
+
+      // Update HUD
+      const meters = Math.floor(worldX / 15);
+      distDisplay.textContent = meters;
+
+      // Check if player is over a ditch
+      const playerWorldX = worldX + player.screenX;
+      const playerCenter = playerWorldX + player.width / 2;
+      let overDitch = false;
+
+      for (const d of ditches) {
+        if (playerCenter > d.x + 8 && playerCenter < d.x + d.width - 8) {
+          overDitch = true;
+          break;
+        }
+      }
+
+      // Apply gravity
+      player.vy += GRAVITY;
+      player.y += player.vy;
+
+      // Ground vs Ditch collision
+      if (!overDitch && player.y + player.height >= GROUND_Y && player.vy >= 0) {
+        player.y = GROUND_Y - player.height;
+        player.vy = 0;
+        player.grounded = true;
+      } else {
+        player.grounded = false;
+      }
+
+      // Fell into a ditch
+      if (player.y > GROUND_Y + 45) {
+        triggerGameOver('You fell into a deep forest ravine!');
+        return;
+      }
+
+      // Tree obstacle collisions (with slight hitbox forgiveness)
+      for (const t of trees) {
+        const hitX = playerWorldX + 6 < t.x + t.width - 4 && playerWorldX + player.width - 6 > t.x + 4;
+        const hitY = player.y + player.height - 4 > GROUND_Y - t.height;
+        if (hitX && hitY) {
+          triggerGameOver('You tripped on a fallen forest tree!');
+          return;
+        }
+      }
+
+      // Checkpoint activation
+      for (const cp of checkpoints) {
+        if (!cp.activated && playerWorldX >= cp.x) {
+          cp.activated = true;
+          const cpMeters = Math.floor(cp.x / 15);
+          savedCheckpoint = {
+            worldX: cp.x,
+            label: `Totem #${cp.id} (${cpMeters}m)`
+          };
+          cpDisplay.textContent = savedCheckpoint.label;
+          showBanner(`CHECKPOINT #${cp.id} SAVED!`);
+        }
+      }
+
+      // Cleanup passed objects
+      trees = trees.filter(t => t.x + t.width > worldX - 200);
+      ditches = ditches.filter(d => d.x + d.width > worldX - 200);
+    }
+
+    function draw() {
+      ctx.save();
+      if (screenShake > 0.5) {
+        ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+      }
+
+      // Sky Gradient
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+      skyGrad.addColorStop(0, '#0f2018');
+      skyGrad.addColorStop(1, '#264d36');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Moon / Forest Glow
+      ctx.fillStyle = 'rgba(210, 245, 215, 0.12)';
+      ctx.beginPath();
+      ctx.arc(730, 85, 45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Parallax Background Trees
+      bgTrees.forEach(bt => {
+        const drawX = ((bt.x - worldX * bt.layer) % 1800 + 1800) % 1800 - 150;
+        ctx.fillStyle = bt.layer < 0.4 ? '#152b1f' : '#1b3828';
+        ctx.fillRect(drawX, GROUND_Y - bt.height, bt.width, bt.height);
+        // Foliage crown
+        ctx.beginPath();
+        ctx.arc(drawX + bt.width / 2, GROUND_Y - bt.height, bt.width * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Draw Ground (with gaps for ditches)
+      ctx.fillStyle = '#2d4a36';
+      ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+      ctx.fillStyle = '#48bb78';
+      ctx.fillRect(0, GROUND_Y, canvas.width, 6);
+
+      // Draw Ditches (Cutouts in the ground)
+      ditches.forEach(d => {
+        const screenX = d.x - worldX;
+        ctx.fillStyle = '#09110c';
+        ctx.fillRect(screenX, GROUND_Y, d.width, canvas.height - GROUND_Y);
+        // Jagged ravine edges
+        ctx.fillStyle = '#1c3023';
+        ctx.fillRect(screenX, GROUND_Y, 6, canvas.height - GROUND_Y);
+        ctx.fillRect(screenX + d.width - 6, GROUND_Y, 6, canvas.height - GROUND_Y);
+      });
+
+      // Draw Checkpoints (Glowing Totems)
+      checkpoints.forEach(cp => {
+        const screenX = cp.x - worldX;
+        // Stone pillar
+        ctx.fillStyle = '#718096';
+        ctx.fillRect(screenX - 8, GROUND_Y - 68, 16, 68);
+        // Glowing crystal orb
+        ctx.fillStyle = cp.activated ? '#48bb78' : '#ecc94b';
+        ctx.beginPath();
+        ctx.arc(screenX, GROUND_Y - 76, 11, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (cp.activated) {
+          ctx.fillStyle = 'rgba(72, 187, 120, 0.25)';
+          ctx.beginPath();
+          ctx.arc(screenX, GROUND_Y - 76, 22, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // Draw Tree Obstacles (Spiky Stumps / Fallen Logs)
+      trees.forEach(t => {
+        const screenX = t.x - worldX;
+        // Trunk
+        ctx.fillStyle = '#6b4226';
+        ctx.fillRect(screenX, GROUND_Y - t.height, t.width, t.height);
+        // Bark stripes
+        ctx.fillStyle = '#4a2c18';
+        ctx.fillRect(screenX + 5, GROUND_Y - t.height + 6, 4, t.height - 6);
+        // Leafy top bush
+        ctx.fillStyle = '#2f855a';
+        ctx.beginPath();
+        ctx.arc(screenX + t.width / 2, GROUND_Y - t.height, t.width * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Draw Player Character
+      const bob = player.grounded ? Math.sin(player.runCycle) * 3 : 0;
+      const px = player.screenX;
+      const py = player.y + bob;
+
+      // Scarf trailing behind
+      ctx.fillStyle = '#e53e3e';
+      ctx.beginPath();
+      ctx.moveTo(px + 6, py + 16);
+      ctx.lineTo(px - 16, py + 12 + Math.sin(player.runCycle * 1.5) * 4);
+      ctx.lineTo(px - 12, py + 22);
+      ctx.fill();
+
+      // Body
+      ctx.fillStyle = '#3182ce';
+      ctx.fillRect(px + 4, py + 14, 22, 22);
+      // Head
+      ctx.fillStyle = '#fbd38d';
+      ctx.fillRect(px + 6, py, 18, 15);
+      // Explorer Hat
+      ctx.fillStyle = '#744210';
+      ctx.fillRect(px + 2, py - 3, 26, 5);
+      ctx.fillRect(px + 7, py - 9, 16, 7);
+
+      // Animated Legs
+      ctx.fillStyle = '#1a202c';
+      const legSwing = player.grounded ? Math.sin(player.runCycle) * 8 : 6;
+      ctx.fillRect(px + 8 + legSwing, py + 36, 6, 12);
+      ctx.fillRect(px + 16 - legSwing, py + 36, 6, 12);
+
+      // Draw Chasing Monster Dinosaur
+      const dinoBob = Math.abs(Math.sin(dino.stepCycle)) * 8;
+      const dx = dino.x;
+      const dy = dino.y - dinoBob;
+
+      // Tail
+      ctx.fillStyle = '#22543d';
+      ctx.beginPath();
+      ctx.moveTo(dx + 20, dy + 75);
+      ctx.lineTo(dx - 55, dy + 55 + Math.sin(dino.stepCycle) * 6);
+      ctx.lineTo(dx + 25, dy + 100);
+      ctx.fill();
+
+      // Torso
+      ctx.fillStyle = '#276749';
+      ctx.beginPath();
+      ctx.ellipse(dx + 55, dy + 70, 42, 34, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Giant Head & Snout
+      ctx.fillStyle = '#2f855a';
+      ctx.fillRect(dx + 65, dy + 10, 68, 36);
+      // Lower Jaw (chomping)
+      const jawOpen = Math.abs(Math.sin(dino.stepCycle * 0.8)) * 10;
+      ctx.fillRect(dx + 68, dy + 48 + jawOpen, 56, 12);
+
+      // Sharp Teeth
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(dx + 75 + i * 13, dy + 46);
+        ctx.lineTo(dx + 80 + i * 13, dy + 54);
+        ctx.lineTo(dx + 85 + i * 13, dy + 46);
+        ctx.fill();
+      }
+
+      // Glowing Red Eye
+      ctx.fillStyle = '#f56565';
+      ctx.beginPath();
+      ctx.arc(dx + 85, dy + 22, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tiny T-Rex Arm
+      ctx.strokeStyle = '#22543d';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(dx + 90, dy + 65);
+      ctx.lineTo(dx + 108, dy + 72);
+      ctx.stroke();
+
+      // Dino Legs
+      ctx.fillStyle = '#1c4532';
+      const dinoLeg = Math.sin(dino.stepCycle) * 14;
+      ctx.fillRect(dx + 38 + dinoLeg, dy + 95, 16, 30);
+      ctx.fillRect(dx + 62 - dinoLeg, dy + 95, 16, 30);
+
+      ctx.restore();
+    }
+
+    function gameLoop() {
+      update();
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+
+    // Start render loop
+    generateObstacles(1500);
+    gameLoop();
+  </script>
+</body>
+</html>
